@@ -1,0 +1,16 @@
+[project]
+name = "sanqctuary"
+version = "0.0.1"
+description = "sanQCtuary: sandbox for quantum chemistry and quantum computing"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+  { name = "Dr. Esma Birsen Boydas" }
+]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
