@@ -1,2 +1,4 @@
 ase
 fairchem-core
+pyscf
+scipy

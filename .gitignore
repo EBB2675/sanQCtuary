@@ -11,8 +11,27 @@ dist/
 .venv/
 .env/
 
+# Runtime data
+data/
+
 # OS junk
 .DS_Store
 
 # pytest cache
 .pytest_cache/
+
+# Python tooling caches
+.mypy_cache/
+.ruff_cache/
+
+# Frontend artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Env files
+frontend/.env
+frontend/.env.*
+
+# Logs
+*.log
