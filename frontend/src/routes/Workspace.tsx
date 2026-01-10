@@ -20,6 +20,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 
 import { apiGet, apiPost, apiPut, apiUpload } from "../api/client";
 import {
@@ -37,6 +38,7 @@ import { OverlayViewer } from "../components/OverlayViewer";
 import { useViewerStore } from "../state/viewer";
 
 export function WorkspacePage() {
+  const theme = useTheme();
   const { projectId, moleculeId, conformerId } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -198,7 +200,13 @@ export function WorkspacePage() {
 
   return (
     <Box sx={{ display: "grid", gridTemplateColumns: "260px 1fr 320px", minHeight: "100vh" }}>
-      <Box sx={{ p: 2, borderRight: "1px solid rgba(0,0,0,0.08)", background: "#fefbf4" }}>
+      <Box
+        sx={{
+          p: 2,
+          borderRight: `1px solid ${theme.palette.divider}`,
+          background: theme.palette.background.paper,
+        }}
+      >
         <Typography variant="subtitle2" color="text.secondary">
           Project
         </Typography>
@@ -343,7 +351,13 @@ export function WorkspacePage() {
         </Paper>
       </Box>
 
-      <Box sx={{ p: 2, borderLeft: "1px solid rgba(0,0,0,0.08)", background: "#fefbf4" }}>
+      <Box
+        sx={{
+          p: 2,
+          borderLeft: `1px solid ${theme.palette.divider}`,
+          background: theme.palette.background.paper,
+        }}
+      >
         <Stack spacing={2}>
           <Paper sx={{ p: 2 }}>
             <Typography variant="subtitle1" gutterBottom>
