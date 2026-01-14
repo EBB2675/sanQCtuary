@@ -2,7 +2,7 @@ import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { useEffect, useMemo, useState } from "react";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { Group, Quaternion, Vector3 } from "three";
+import { AdditiveBlending, DoubleSide, Group, Quaternion, Vector3 } from "three";
 
 interface Atom {
   element: string;
@@ -73,6 +73,7 @@ function centerFromGrid(grid?: ViewerProps["grid"] | null): [number, number, num
 
 export function DatasetMesh({ datasetId, isoValue, signMode, opacity, meshColor, atoms, grid }: ViewerProps) {
   const [mesh, setMesh] = useState<Group | null>(null);
+  const [negMesh, setNegMesh] = useState<Group | null>(null);
   const meshOffset = useMemo(() => {
     if (!atoms.length) return [0, 0, 0] as [number, number, number];
     const atomCenter = centerFromAtoms(atoms);
@@ -88,58 +89,79 @@ export function DatasetMesh({ datasetId, isoValue, signMode, opacity, meshColor,
   useEffect(() => {
     if (!datasetId) {
       setMesh(null);
+      setNegMesh(null);
       return;
     }
     let canceled = false;
     const controller = new AbortController();
-    fetch(`/api/datasets/${datasetId}/mesh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ iso_value: isoValue, sign_mode: signMode }),
-      signal: controller.signal,
-    })
-      .then((res) => res.blob())
-      .then((blob) => {
-        if (canceled) return;
-        const url = URL.createObjectURL(blob);
-        const loader = new GLTFLoader();
-        loader.load(
-          url,
-          (gltf) => {
-            if (canceled) return;
-            gltf.scene.traverse((child) => {
-              if ("material" in child && child.material) {
-                const material = child.material as any;
-                material.transparent = true;
-                material.opacity = opacity;
-                if (meshColor) {
-                  material.color?.set(meshColor);
-                }
-              }
-            });
-            gltf.scene.position.add(new Vector3(meshOffset[0], meshOffset[1], meshOffset[2]));
-            setMesh(gltf.scene);
-            URL.revokeObjectURL(url);
-          },
-          undefined,
-          () => {
-            URL.revokeObjectURL(url);
-          }
-        );
+    const loadMesh = (sign: "pos" | "neg", color: string, setter: (mesh: Group | null) => void) => {
+      const iso = sign === "pos" ? isoValue : -isoValue;
+      fetch(`/api/datasets/${datasetId}/mesh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ iso_value: Math.abs(iso), sign_mode: sign }),
+        signal: controller.signal,
       })
-      .catch(() => {
-        if (!canceled) {
-          setMesh(null);
-        }
-      });
+        .then((res) => res.blob())
+        .then((blob) => {
+          if (canceled) return;
+          const url = URL.createObjectURL(blob);
+          const loader = new GLTFLoader();
+          loader.load(
+            url,
+            (gltf) => {
+              if (canceled) return;
+              gltf.scene.traverse((child: any) => {
+                if (!("material" in child) || !child.material) return;
+                const materials = Array.isArray(child.material) ? child.material : [child.material];
+                materials.forEach((material: any) => {
+                  material.transparent = true;
+                  material.opacity = opacity;
+                  material.vertexColors = false;
+                  material.color?.set(color);
+                  material.side = DoubleSide;
+                  material.depthWrite = false;
+                  material.blending = AdditiveBlending;
+                });
+              });
+              gltf.scene.position.add(new Vector3(meshOffset[0], meshOffset[1], meshOffset[2]));
+              setter(gltf.scene);
+              URL.revokeObjectURL(url);
+            },
+            undefined,
+            () => {
+              URL.revokeObjectURL(url);
+            }
+          );
+        })
+        .catch(() => {
+          if (!canceled) {
+            setter(null);
+          }
+        });
+    };
+    const effectiveColor = meshColor ?? (signMode === "neg" ? "#e14747" : "#2366ff");
+    setMesh(null);
+    setNegMesh(null);
+    if (signMode === "both") {
+      loadMesh("pos", "#2366ff", setMesh);
+      loadMesh("neg", "#e14747", setNegMesh);
+    } else {
+      loadMesh(signMode as "pos" | "neg", effectiveColor, setMesh);
+    }
     return () => {
       canceled = true;
       controller.abort();
     };
   }, [datasetId, isoValue, signMode, opacity, meshColor, meshOffset]);
 
-  if (!mesh) return null;
-  return <primitive object={mesh} />;
+  if (!mesh && !negMesh) return null;
+  return (
+    <>
+      {mesh && <primitive object={mesh} />}
+      {negMesh && <primitive object={negMesh} />}
+    </>
+  );
 }
 
 export function Atoms({ atoms, showAtoms }: { atoms: Atom[]; showAtoms: boolean }) {
