@@ -48,12 +48,31 @@ def parse_cube(path: Path) -> CubeData:
                     "z": float(parts[4]),
                 }
             )
+        if atom_count < 0:
+            orbital_numbers: list[str] = []
+            while not orbital_numbers:
+                line = handle.readline()
+                if not line:
+                    raise ValueError("Cube file missing orbital index line.")
+                orbital_numbers = line.split()
+            try:
+                orbital_count = int(float(orbital_numbers[0]))
+            except ValueError as exc:
+                raise ValueError("Cube orbital index line is invalid.") from exc
+            remaining = orbital_numbers[1:]
+            while len(remaining) < orbital_count:
+                line = handle.readline()
+                if not line:
+                    raise ValueError("Cube file missing orbital indices.")
+                remaining.extend(line.split())
         values = []
         for line in handle:
             values.extend(line.split())
         total = int(np.prod(dims))
-        if len(values) != total:
+        if len(values) < total:
             raise ValueError(f"Cube values mismatch: expected {total}, got {len(values)}.")
+        if len(values) > total:
+            values = values[:total]
         data = np.array([float(val) for val in values], dtype=np.float32)
         data = data.reshape(tuple(dims))
     return CubeData(atoms=atoms, origin=origin, axis_vectors=axis_vectors, dims=dims, values=data)

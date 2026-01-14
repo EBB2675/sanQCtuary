@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -34,7 +34,6 @@ import {
   Conformer,
 } from "../api/types";
 import { Viewer } from "../components/Viewer";
-import { OverlayViewer } from "../components/OverlayViewer";
 import { useViewerStore } from "../state/viewer";
 
 export function WorkspacePage() {
@@ -46,6 +45,7 @@ export function WorkspacePage() {
   const [filterType, setFilterType] = useState("");
   const [search, setSearch] = useState("");
   const [reportUrl, setReportUrl] = useState<string | null>(null);
+  const compareScrollRef = useRef<HTMLDivElement | null>(null);
 
   const viewer = useViewerStore();
 
@@ -127,6 +127,14 @@ export function WorkspacePage() {
       return matchesType && matchesSearch;
     });
   }, [datasets, filterType, search]);
+
+  const duplicateLabels = useMemo(() => {
+    const counts = new Map<string, number>();
+    filteredDatasets.forEach((dataset) => {
+      counts.set(dataset.label, (counts.get(dataset.label) ?? 0) + 1);
+    });
+    return counts;
+  }, [filteredDatasets]);
 
   const selectedDataset = datasets?.datasets.find((dataset) => dataset.id === viewer.selectedDatasetId) || null;
 
@@ -295,7 +303,7 @@ export function WorkspacePage() {
             <Tab label="Compare View" />
           </Tabs>
         </Paper>
-        <Paper sx={{ p: 2, height: "70vh" }}>
+        <Paper sx={{ p: 2, height: "70vh", display: "flex", flexDirection: "column" }}>
           {tab === 0 && (
             <Viewer
               datasetId={viewer.selectedDatasetId}
@@ -306,47 +314,37 @@ export function WorkspacePage() {
               showBonds={viewer.showBonds}
               atoms={geometry?.atoms ?? []}
               bonds={geometry?.bonds ?? []}
+              grid={selectedDataset?.grid ?? null}
             />
           )}
-          {tab === 1 && viewer.compareMode === "side_by_side" && (
-            <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2, height: "100%" }}>
-              <Viewer
-                datasetId={viewer.compareLeftId}
-                isoValue={viewer.compareLeftIso}
-                signMode={viewer.compareLeftSignMode}
-                opacity={viewer.compareLeftOpacity}
-                showAtoms={viewer.showAtoms}
-                showBonds={viewer.showBonds}
-                atoms={geometry?.atoms ?? []}
-                bonds={geometry?.bonds ?? []}
-              />
-              <Viewer
-                datasetId={viewer.compareRightId}
-                isoValue={viewer.compareRightIso}
-                signMode={viewer.compareRightSignMode}
-                opacity={viewer.compareRightOpacity}
-                showAtoms={viewer.showAtoms}
-                showBonds={viewer.showBonds}
-                atoms={geometry?.atoms ?? []}
-                bonds={geometry?.bonds ?? []}
-              />
+          {tab === 1 && (
+            <Box
+              ref={compareScrollRef}
+              sx={{
+                flex: 1,
+                overflowY: "auto",
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+                gap: 2,
+                pr: 1,
+              }}
+            >
+              {(datasets?.datasets ?? []).map((dataset) => (
+                <DatasetTile
+                  key={dataset.id}
+                  dataset={dataset}
+                  atoms={geometry?.atoms ?? []}
+                  bonds={geometry?.bonds ?? []}
+                  isoValue={viewer.isoValue}
+                  signMode={viewer.signMode}
+                  opacity={viewer.opacity}
+                  showAtoms={viewer.showAtoms}
+                  showBonds={viewer.showBonds}
+                  scrollRoot={compareScrollRef}
+                />
+              ))}
+              {!datasets?.datasets.length && <Typography color="text.secondary">No datasets found.</Typography>}
             </Box>
-          )}
-          {tab === 1 && viewer.compareMode === "overlay" && (
-            <OverlayViewer
-              leftDatasetId={viewer.compareLeftId}
-              rightDatasetId={viewer.compareRightId}
-              leftIso={viewer.compareLeftIso}
-              rightIso={viewer.compareRightIso}
-              leftOpacity={viewer.compareLeftOpacity}
-              rightOpacity={viewer.compareRightOpacity}
-              leftSignMode={viewer.compareLeftSignMode}
-              rightSignMode={viewer.compareRightSignMode}
-              showAtoms={viewer.showAtoms}
-              showBonds={viewer.showBonds}
-              atoms={geometry?.atoms ?? []}
-              bonds={geometry?.bonds ?? []}
-            />
           )}
         </Paper>
       </Box>
@@ -386,49 +384,6 @@ export function WorkspacePage() {
               <FormControlLabel control={<Switch checked={viewer.showBonds} onChange={viewer.toggleBonds} />} label="Show bonds" />
             </Stack>
           </Paper>
-          {tab === 1 && (
-            <Paper sx={{ p: 2 }}>
-              <Typography variant="subtitle1" gutterBottom>
-                Compare Controls
-              </Typography>
-              <Stack spacing={2}>
-                <Typography variant="caption" color="text.secondary">
-                  Overlay legend: A = blue, B = rust.
-                </Typography>
-                <FormControl fullWidth size="small">
-                  <InputLabel>Mode</InputLabel>
-                  <Select value={viewer.compareMode} label="Mode" onChange={(event) => viewer.setCompareMode(event.target.value as any)}>
-                    <MenuItem value="side_by_side">Side by side</MenuItem>
-                    <MenuItem value="overlay">Overlay</MenuItem>
-                  </Select>
-                </FormControl>
-                <Typography variant="caption">Dataset A iso</Typography>
-                <Slider value={viewer.compareLeftIso} min={0.001} max={0.2} step={0.001} onChange={(_, value) => viewer.setCompareLeftIso(value as number)} />
-                <Typography variant="caption">Dataset A opacity</Typography>
-                <Slider value={viewer.compareLeftOpacity} min={0.1} max={1} step={0.05} onChange={(_, value) => viewer.setCompareLeftOpacity(value as number)} />
-                <FormControl fullWidth size="small">
-                  <InputLabel>Dataset A sign</InputLabel>
-                  <Select value={viewer.compareLeftSignMode} label="Dataset A sign" onChange={(event) => viewer.setCompareLeftSignMode(event.target.value as any)}>
-                    <MenuItem value="pos">Positive</MenuItem>
-                    <MenuItem value="neg">Negative</MenuItem>
-                    <MenuItem value="both">Both</MenuItem>
-                  </Select>
-                </FormControl>
-                <Typography variant="caption">Dataset B iso</Typography>
-                <Slider value={viewer.compareRightIso} min={0.001} max={0.2} step={0.001} onChange={(_, value) => viewer.setCompareRightIso(value as number)} />
-                <Typography variant="caption">Dataset B opacity</Typography>
-                <Slider value={viewer.compareRightOpacity} min={0.1} max={1} step={0.05} onChange={(_, value) => viewer.setCompareRightOpacity(value as number)} />
-                <FormControl fullWidth size="small">
-                  <InputLabel>Dataset B sign</InputLabel>
-                  <Select value={viewer.compareRightSignMode} label="Dataset B sign" onChange={(event) => viewer.setCompareRightSignMode(event.target.value as any)}>
-                    <MenuItem value="pos">Positive</MenuItem>
-                    <MenuItem value="neg">Negative</MenuItem>
-                    <MenuItem value="both">Both</MenuItem>
-                  </Select>
-                </FormControl>
-              </Stack>
-            </Paper>
-          )}
           <Paper sx={{ p: 2 }}>
             <Typography variant="subtitle1" gutterBottom>
               Dataset Browser
@@ -455,21 +410,24 @@ export function WorkspacePage() {
                 {filteredDatasets.map((dataset) => (
                   <Paper key={dataset.id} variant="outlined" sx={{ p: 1.5 }}>
                     <Stack spacing={1}>
-                      <Typography variant="subtitle2">{dataset.label}</Typography>
+                      <Typography variant="subtitle2">
+                        {dataset.label}
+                        {duplicateLabels.get(dataset.label) && duplicateLabels.get(dataset.label)! > 1 ? ` (${dataset.id.slice(0, 6)})` : ""}
+                      </Typography>
                       <Typography variant="caption" color="text.secondary">
                         {dataset.type}
                       </Typography>
-                      {dataset.stats && (
+                      {dataset.stats?.max_abs !== undefined && dataset.stats.max_abs !== null && (
                         <Typography variant="caption" color="text.secondary">
                           max |value|: {dataset.stats.max_abs.toFixed(3)}
                         </Typography>
                       )}
-                      {dataset.orbital?.energy_hartree !== undefined && (
+                      {dataset.orbital?.energy_hartree != null && (
                         <Typography variant="caption" color="text.secondary">
                           energy: {dataset.orbital.energy_hartree.toFixed(4)} Eh
                         </Typography>
                       )}
-                      {dataset.orbital?.occupation !== undefined && (
+                      {dataset.orbital?.occupation != null && (
                         <Typography variant="caption" color="text.secondary">
                           occ: {dataset.orbital.occupation}
                         </Typography>
@@ -487,12 +445,6 @@ export function WorkspacePage() {
                             Add to Active Space
                           </Button>
                         )}
-                        <Button size="small" variant="text" onClick={() => viewer.setCompareLeftId(dataset.id)}>
-                          Set A
-                        </Button>
-                        <Button size="small" variant="text" onClick={() => viewer.setCompareRightId(dataset.id)}>
-                          Set B
-                        </Button>
                       </Stack>
                     </Stack>
                   </Paper>
@@ -552,5 +504,79 @@ export function WorkspacePage() {
         </Stack>
       </Box>
     </Box>
+  );
+}
+
+function DatasetTile({
+  dataset,
+  atoms,
+  bonds,
+  isoValue,
+  signMode,
+  opacity,
+  showAtoms,
+  showBonds,
+  scrollRoot,
+}: {
+  dataset: Dataset;
+  atoms: Atom[];
+  bonds: Bond[];
+  isoValue: number;
+  signMode: "pos" | "neg" | "both";
+  opacity: number;
+  showAtoms: boolean;
+  showBonds: boolean;
+  scrollRoot: React.MutableRefObject<HTMLDivElement | null>;
+}) {
+  const tileRef = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const root = scrollRoot.current;
+    const target = tileRef.current;
+    if (!root || !target) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setVisible(entry.isIntersecting),
+      { root, rootMargin: "200px" }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [scrollRoot]);
+
+  return (
+    <Paper ref={tileRef} variant="outlined" sx={{ p: 1.5, height: 320 }}>
+      <Stack spacing={1} sx={{ height: "100%" }}>
+        <Typography variant="subtitle2">{dataset.label}</Typography>
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          {visible ? (
+            <Viewer
+              datasetId={dataset.id}
+              isoValue={isoValue}
+              signMode={signMode}
+              opacity={opacity}
+              showAtoms={showAtoms}
+              showBonds={showBonds}
+              atoms={atoms}
+              bonds={bonds}
+              grid={dataset.grid ?? null}
+            />
+          ) : (
+            <Box
+              sx={{
+                height: "100%",
+                borderRadius: 2,
+                border: "1px dashed rgba(148, 163, 184, 0.5)",
+                display: "grid",
+                placeItems: "center",
+                color: "text.secondary",
+                fontSize: 12,
+              }}
+            >
+              Preview loads on scroll
+            </Box>
+          )}
+        </Box>
+      </Stack>
+    </Paper>
   );
 }

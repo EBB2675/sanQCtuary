@@ -40,6 +40,11 @@ export interface Dataset {
   type: string;
   label: string;
   source_format: string;
+  grid?: {
+    origin: number[];
+    axis_vectors: number[][];
+    dims: number[];
+  } | null;
   stats?: {
     min: number;
     max: number;
@@ -63,4 +68,20 @@ export interface ActiveSpaceCheckResult {
   warnings: { code: string; message: string }[];
   info: { code: string; message: string }[];
   derived: { total_electrons?: number; charge?: number; multiplicity?: number };
+}
+
+export interface SampleEntry {
+  id: string;
+  label: string;
+  description?: string;
+  dataset_count: number;
+}
+
+export interface SampleLoadResponse {
+  sample_id: string;
+  project_id: string;
+  project_name: string;
+  molecule_id: string;
+  conformer_id: string;
+  dataset_count: number;
 }

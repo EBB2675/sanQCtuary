@@ -188,3 +188,18 @@ class SuggestActiveSpaceRequest(BaseModel):
 class SuggestActiveSpaceResponse(BaseModel):
     suggestions: list[dict[str, object]]
 
+
+class SampleOut(BaseModel):
+    id: str
+    label: str
+    description: str | None = None
+    dataset_count: int
+
+
+class SampleLoadResponse(BaseModel):
+    sample_id: str
+    project_id: str
+    project_name: str
+    molecule_id: str
+    conformer_id: str
+    dataset_count: int

@@ -26,6 +26,8 @@ from app.models.schemas import (
     ProjectOut,
     ReportCreateResponse,
     ReportSpec,
+    SampleLoadResponse,
+    SampleOut,
     SuggestActiveSpaceResponse,
     WizardDefaultsOut,
     WizardRunRequest,
@@ -37,6 +39,7 @@ from app.services.datasets import derive_label, detect_dataset_type
 from app.services.geometry import infer_bonds
 from app.services.mesh.generate import MeshResult, generate_mesh_glb, save_glb
 from app.services.reports.generate import generate_html_report
+from app.services.samples import SampleDefinition, resolve_sample_root, sample_definitions
 from app.services.sanity_checks.checks import run_sanity_checks
 from app.services.wizard.adapter import WizardContext, defaults as wizard_defaults, run_wizard
 from app.storage.db import _deserialize, _serialize, _utc_now, connect, fetch_all, fetch_one
@@ -110,9 +113,129 @@ def _get_conformer_parent_ids(conn: Any, conformer_id: str) -> tuple[str, str]:
     return row["project_id"], row["molecule_id"]
 
 
+def _get_sample_definition(sample_id: str) -> SampleDefinition:
+    for sample in sample_definitions():
+        if sample.id == sample_id:
+            return sample
+    raise HTTPException(status_code=404, detail="Sample not found")
+
+
 @router.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@router.get("/samples", response_model=list[SampleOut])
+def list_samples() -> list[SampleOut]:
+    entries: list[SampleOut] = []
+    for sample in sample_definitions():
+        sample_root = resolve_sample_root(sample)
+        cube_count = len(list(sample_root.glob(sample.cube_glob))) if sample_root.exists() else 0
+        entries.append(
+            SampleOut(
+                id=sample.id,
+                label=sample.label,
+                description=sample.description,
+                dataset_count=cube_count,
+            )
+        )
+    return entries
+
+
+@router.post("/samples/{sample_id}/load", response_model=SampleLoadResponse)
+def load_sample(sample_id: str) -> SampleLoadResponse:
+    sample = _get_sample_definition(sample_id)
+    sample_root = resolve_sample_root(sample)
+    if not sample_root.exists():
+        raise HTTPException(status_code=404, detail="Sample data folder not found")
+    xyz_path = sample_root / sample.xyz_filename
+    if not xyz_path.exists():
+        raise HTTPException(status_code=404, detail="Sample XYZ file not found")
+    cube_paths = sorted(sample_root.glob(sample.cube_glob))
+    if not cube_paths:
+        raise HTTPException(status_code=404, detail="Sample cube files not found")
+
+    content = xyz_path.read_text(encoding="utf-8", errors="ignore")
+    result = parse_xyz(content)
+    bonds = infer_bonds(result.atoms)
+    project_id = str(uuid.uuid4())
+    molecule_id = str(uuid.uuid4())
+    conformer_id = str(uuid.uuid4())
+    created_at = _utc_now()
+    project_name = f"Sample - {sample.label}"
+
+    with connect(router.db_config) as conn:
+        conn.execute(
+            "INSERT INTO projects (id, name, created_at) VALUES (?, ?, ?)",
+            (project_id, project_name, created_at),
+        )
+        conn.execute(
+            "INSERT INTO molecules (id, project_id, name, created_at) VALUES (?, ?, ?, ?)",
+            (molecule_id, project_id, sample.molecule_name, created_at),
+        )
+        conn.execute(
+            """
+            INSERT INTO conformers (id, molecule_id, label, geometry_source, atoms_json, bonds_json, metadata_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                conformer_id,
+                molecule_id,
+                sample.conformer_label,
+                "xyz",
+                _serialize(result.atoms),
+                _serialize(bonds),
+                _serialize({}),
+                created_at,
+            ),
+        )
+
+        for idx, cube_path in enumerate(cube_paths):
+            dataset_id = str(uuid.uuid4())
+            safe_name = sanitize_filename(cube_path.name)
+            dataset_path = dataset_dir(project_id, molecule_id, conformer_id, dataset_id)
+            dataset_path.mkdir(parents=True, exist_ok=True)
+            output_cube = dataset_path / "data.cube"
+            output_cube.write_bytes(cube_path.read_bytes())
+
+            cube = parse_cube(output_cube)
+            stats = cube_stats(cube.values)
+            dataset_type = detect_dataset_type(safe_name)
+            label = derive_label(safe_name, dataset_type, idx + 1)
+            grid = {"origin": cube.origin, "axis_vectors": cube.axis_vectors, "dims": cube.dims}
+            conn.execute(
+                """
+                INSERT INTO datasets (id, conformer_id, type, label, source_format, cube_filename, grid_json, stats_json, orbital_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset_id,
+                    conformer_id,
+                    dataset_type,
+                    label,
+                    "cube",
+                    "data.cube",
+                    _serialize(grid),
+                    _serialize(stats),
+                    _serialize({}),
+                    _utc_now(),
+                ),
+            )
+        conn.commit()
+
+    geom_dir = geometry_dir(project_id, molecule_id, conformer_id)
+    geom_dir.mkdir(parents=True, exist_ok=True)
+    geom_path = geom_dir / "geometry.xyz"
+    geom_path.write_text(content, encoding="utf-8")
+
+    return SampleLoadResponse(
+        sample_id=sample.id,
+        project_id=project_id,
+        project_name=project_name,
+        molecule_id=molecule_id,
+        conformer_id=conformer_id,
+        dataset_count=len(cube_paths),
+    )
 
 
 @router.post("/projects", response_model=ProjectOut)
@@ -142,6 +265,16 @@ def get_project(project_id: str) -> ProjectOut:
     if not row:
         raise HTTPException(status_code=404, detail="Project not found")
     return _row_to_project(row)
+
+
+@router.delete("/projects/{project_id}")
+def delete_project(project_id: str) -> dict[str, str]:
+    with connect(router.db_config) as conn:
+        if not fetch_one(conn, "SELECT id FROM projects WHERE id = ?", (project_id,)):
+            raise HTTPException(status_code=404, detail="Project not found")
+        conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        conn.commit()
+    return {"status": "deleted"}
 
 
 @router.post("/projects/{project_id}/molecules", response_model=MoleculeOut)
