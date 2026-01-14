@@ -12,6 +12,11 @@ def data_root() -> Path:
     return repo_root / "data"
 
 
+def sample_data_root() -> Path:
+    repo_root = Path(__file__).resolve().parents[4]
+    return repo_root / "sample_data"
+
+
 def project_dir(project_id: str) -> Path:
     return data_root() / "projects" / project_id
 

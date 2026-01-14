@@ -2,7 +2,7 @@ import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { useEffect, useMemo, useState } from "react";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { Group } from "three";
+import { Group, Quaternion, Vector3 } from "three";
 
 interface Atom {
   element: string;
@@ -26,6 +26,11 @@ export interface ViewerProps {
   showBonds: boolean;
   atoms: Atom[];
   bonds: Bond[];
+  grid?: {
+    origin: number[];
+    axis_vectors: number[][];
+    dims: number[];
+  } | null;
 }
 
 const ELEMENT_COLORS: Record<string, string> = {
@@ -41,8 +46,44 @@ const ELEMENT_COLORS: Record<string, string> = {
   I: "#6d597a",
 };
 
-export function DatasetMesh({ datasetId, isoValue, signMode, opacity, meshColor }: ViewerProps) {
+function centerFromAtoms(atoms: Atom[]): [number, number, number] {
+  if (!atoms.length) return [0, 0, 0];
+  const xs = atoms.map((a) => a.x);
+  const ys = atoms.map((a) => a.y);
+  const zs = atoms.map((a) => a.z);
+  return [
+    (Math.min(...xs) + Math.max(...xs)) / 2,
+    (Math.min(...ys) + Math.max(...ys)) / 2,
+    (Math.min(...zs) + Math.max(...zs)) / 2,
+  ];
+}
+
+function centerFromGrid(grid?: ViewerProps["grid"] | null): [number, number, number] | null {
+  if (!grid) return null;
+  const { origin, axis_vectors: axisVectors, dims } = grid;
+  if (!origin || !axisVectors || !dims) return null;
+  if (axisVectors.length !== 3 || dims.length !== 3 || origin.length !== 3) return null;
+  const center = new Vector3(origin[0], origin[1], origin[2]);
+  axisVectors.forEach((vec, idx) => {
+    const steps = (Math.abs(dims[idx] ?? 0) - 1) / 2;
+    center.add(new Vector3(vec[0], vec[1], vec[2]).multiplyScalar(steps));
+  });
+  return [center.x, center.y, center.z];
+}
+
+export function DatasetMesh({ datasetId, isoValue, signMode, opacity, meshColor, atoms, grid }: ViewerProps) {
   const [mesh, setMesh] = useState<Group | null>(null);
+  const meshOffset = useMemo(() => {
+    if (!atoms.length) return [0, 0, 0] as [number, number, number];
+    const atomCenter = centerFromAtoms(atoms);
+    const gridCenter = centerFromGrid(grid);
+    if (!gridCenter) return [0, 0, 0] as [number, number, number];
+    return [
+      atomCenter[0] - gridCenter[0],
+      atomCenter[1] - gridCenter[1],
+      atomCenter[2] - gridCenter[2],
+    ] as [number, number, number];
+  }, [atoms, grid]);
 
   useEffect(() => {
     if (!datasetId) {
@@ -76,6 +117,7 @@ export function DatasetMesh({ datasetId, isoValue, signMode, opacity, meshColor 
                 }
               }
             });
+            gltf.scene.position.add(new Vector3(meshOffset[0], meshOffset[1], meshOffset[2]));
             setMesh(gltf.scene);
             URL.revokeObjectURL(url);
           },
@@ -94,7 +136,7 @@ export function DatasetMesh({ datasetId, isoValue, signMode, opacity, meshColor 
       canceled = true;
       controller.abort();
     };
-  }, [datasetId, isoValue, signMode, opacity]);
+  }, [datasetId, isoValue, signMode, opacity, meshColor, meshOffset]);
 
   if (!mesh) return null;
   return <primitive object={mesh} />;
@@ -122,15 +164,16 @@ export function Bonds({ atoms, bonds, showBonds }: { atoms: Atom[]; bonds: Bond[
         const start = atoms[bond.i];
         const end = atoms[bond.j];
         if (!start || !end) return null;
-        const mid = [(start.x + end.x) / 2, (start.y + end.y) / 2, (start.z + end.z) / 2];
         const dx = end.x - start.x;
         const dy = end.y - start.y;
         const dz = end.z - start.z;
         const length = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        const angle = Math.acos(dz / length);
-        const axis = [-dy, dx, 0];
+        if (!Number.isFinite(length) || length === 0) return null;
+        const mid = [(start.x + end.x) / 2, (start.y + end.y) / 2, (start.z + end.z) / 2];
+        const direction = new Vector3(dx, dy, dz).normalize();
+        const quaternion = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), direction);
         return (
-          <mesh key={idx} position={mid as [number, number, number]} rotation={[angle, 0, Math.atan2(axis[1], axis[0])]}>
+          <mesh key={idx} position={mid as [number, number, number]} quaternion={quaternion}>
             <cylinderGeometry args={[0.08, 0.08, length, 16]} />
             <meshStandardMaterial color="#555" />
           </mesh>
@@ -140,8 +183,46 @@ export function Bonds({ atoms, bonds, showBonds }: { atoms: Atom[]; bonds: Bond[
   );
 }
 
+function estimateScale(atoms: Atom[], grid?: ViewerProps["grid"] | null) {
+  if (!grid || !atoms.length) return 1;
+  const xs = atoms.map((a) => a.x);
+  const ys = atoms.map((a) => a.y);
+  const zs = atoms.map((a) => a.z);
+  const atomExtent = Math.max(
+    Math.max(...xs) - Math.min(...xs),
+    Math.max(...ys) - Math.min(...ys),
+    Math.max(...zs) - Math.min(...zs)
+  );
+  if (!Number.isFinite(atomExtent) || atomExtent === 0) return 1;
+  const axis = grid.axis_vectors ?? [];
+  const dims = grid.dims ?? [];
+  if (axis.length !== 3 || dims.length !== 3) return 1;
+  const axisLengths = axis.map((vec, idx) => {
+    const [vx, vy, vz] = vec;
+    const step = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    return step * Math.abs(dims[idx] ?? 0);
+  });
+  const gridExtent = Math.max(...axisLengths);
+  if (!Number.isFinite(gridExtent) || gridExtent === 0) return 1;
+  const ratio = gridExtent / atomExtent;
+  if (ratio > 1.5 && ratio < 2.2) return ratio;
+  if (ratio > 0.45 && ratio < 0.7) return ratio;
+  return 1;
+}
+
 export function ViewerScene(props: ViewerProps) {
-  const { atoms, bonds } = props;
+  const scale = useMemo(() => estimateScale(props.atoms, props.grid), [props.atoms, props.grid]);
+  const atoms = useMemo(
+    () =>
+      props.atoms.map((atom) => ({
+        ...atom,
+        x: atom.x * scale,
+        y: atom.y * scale,
+        z: atom.z * scale,
+      })),
+    [props.atoms, scale]
+  );
+  const bonds = props.bonds;
   const center = useMemo(() => {
     if (!atoms.length) return [0, 0, 0];
     const xs = atoms.map((a) => a.x);
@@ -165,7 +246,7 @@ export function ViewerScene(props: ViewerProps) {
 
 export function Viewer(props: ViewerProps) {
   return (
-    <Canvas camera={{ position: [0, 0, 10], fov: 45 }}>
+    <Canvas style={{ width: "100%", height: "100%" }} camera={{ position: [0, 0, 10], fov: 45 }}>
       <ambientLight intensity={0.6} />
       <directionalLight position={[5, 5, 5]} intensity={0.9} />
       <ViewerScene {...props} />

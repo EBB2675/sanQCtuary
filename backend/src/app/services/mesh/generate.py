@@ -44,13 +44,18 @@ def generate_mesh_glb(
 ) -> MeshResult:
     if sign_mode not in {"pos", "neg", "both"}:
         raise ValueError("Invalid sign mode.")
+    min_val = float(np.min(values))
+    max_val = float(np.max(values))
     scene = trimesh.Scene()
     if sign_mode in {"pos", "both"}:
-        mesh_pos = _mesh_from_values(values, origin, axis_vectors, iso_value, (0, 121, 191, 180))
-        scene.add_geometry(mesh_pos, node_name="positive")
+        if min_val <= iso_value <= max_val:
+            mesh_pos = _mesh_from_values(values, origin, axis_vectors, iso_value, (0, 121, 191, 180))
+            scene.add_geometry(mesh_pos, node_name="positive")
     if sign_mode in {"neg", "both"}:
-        mesh_neg = _mesh_from_values(values, origin, axis_vectors, -iso_value, (196, 20, 40, 180))
-        scene.add_geometry(mesh_neg, node_name="negative")
+        neg_level = -iso_value
+        if min_val <= neg_level <= max_val:
+            mesh_neg = _mesh_from_values(values, origin, axis_vectors, neg_level, (196, 20, 40, 180))
+            scene.add_geometry(mesh_neg, node_name="negative")
     glb = scene.export(file_type="glb")
     if isinstance(glb, bytes):
         glb_bytes = glb
