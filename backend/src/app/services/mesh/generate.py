@@ -49,12 +49,12 @@ def generate_mesh_glb(
     scene = trimesh.Scene()
     if sign_mode in {"pos", "both"}:
         if min_val <= iso_value <= max_val:
-            mesh_pos = _mesh_from_values(values, origin, axis_vectors, iso_value, (0, 121, 191, 180))
+            mesh_pos = _mesh_from_values(values, origin, axis_vectors, iso_value, (35, 102, 255, 220))
             scene.add_geometry(mesh_pos, node_name="positive")
     if sign_mode in {"neg", "both"}:
         neg_level = -iso_value
         if min_val <= neg_level <= max_val:
-            mesh_neg = _mesh_from_values(values, origin, axis_vectors, neg_level, (196, 20, 40, 180))
+            mesh_neg = _mesh_from_values(values, origin, axis_vectors, neg_level, (230, 68, 68, 220))
             scene.add_geometry(mesh_neg, node_name="negative")
     glb = scene.export(file_type="glb")
     if isinstance(glb, bytes):

@@ -137,6 +137,9 @@ export function WorkspacePage() {
   }, [filteredDatasets]);
 
   const selectedDataset = datasets?.datasets.find((dataset) => dataset.id === viewer.selectedDatasetId) || null;
+  const isoMin = 0.001;
+  const isoMax = selectedDataset?.stats?.max_abs ? selectedDataset.stats.max_abs * 0.5 : 0.2;
+  const formatIso = (value: number) => value.toFixed(3);
 
   const handleAddActiveSpace = (dataset: Dataset) => {
     if (!activeSpace) return;
@@ -365,11 +368,16 @@ export function WorkspacePage() {
               <Typography variant="caption">Iso value</Typography>
               <Slider
                 value={viewer.isoValue}
-                min={0.001}
-                max={selectedDataset?.stats?.max_abs ? selectedDataset.stats.max_abs * 0.5 : 0.2}
+                min={isoMin}
+                max={isoMax}
                 step={0.001}
+                valueLabelDisplay="auto"
+                valueLabelFormat={formatIso}
                 onChange={(_, value) => viewer.setIsoValue(value as number)}
               />
+              <Typography variant="caption" color="text.secondary">
+                {formatIso(isoMin)}–{formatIso(isoMax)} (current {formatIso(viewer.isoValue)})
+              </Typography>
               <Typography variant="caption">Opacity</Typography>
               <Slider value={viewer.opacity} min={0.1} max={1} step={0.05} onChange={(_, value) => viewer.setOpacity(value as number)} />
               <FormControl fullWidth size="small">
